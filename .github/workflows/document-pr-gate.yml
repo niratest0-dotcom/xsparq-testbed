@@ -2,6 +2,8 @@ name: Scene 1 - Marketplace Actions gate
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - 'source/document/current/**'
   pull_request:
