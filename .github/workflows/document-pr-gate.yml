@@ -1,0 +1,37 @@
+name: Scene 1 - Marketplace Actions gate
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'source/document/current/**'
+  pull_request:
+    paths:
+      - 'source/document/current/**'
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  pqc-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sachhg/pqc-scan@v0.2.2
+        with:
+          path: source/document/current
+          severity: low
+          fail-on: high
+          upload-sarif: 'true'
+          output-sarif: pqc-scan.sarif
+      - name: Generate CBOM
+        if: ${{ !cancelled() }}
+        run: pqc-scan scan source/document/current --severity low --output cbom --output-file cbom.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pqc-scan-cbom
+          path: cbom.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pqc-scan-sarif
+          path: pqc-scan.sarif
