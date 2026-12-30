@@ -32,13 +32,14 @@
         <version>3.8.1</version>
         <executions>
           <execution>
-            <id>stage-jsch-for-binary-scan</id>
+            <id>stage-dependencies-for-binary-scan</id>
             <phase>package</phase>
             <goals><goal>copy-dependencies</goal></goals>
             <configuration>
-              <includeGroupIds>com.github.mwiede</includeGroupIds>
-              <includeArtifactIds>jsch</includeArtifactIds>
-              <excludeTransitive>true</excludeTransitive>
+              <includeTypes>jar</includeTypes>
+              <includeScope>runtime</includeScope>
+              <excludeTransitive>false</excludeTransitive>
+              <prependGroupId>true</prependGroupId>
               <outputDirectory>${project.build.directory}/scan-input</outputDirectory>
             </configuration>
           </execution>
