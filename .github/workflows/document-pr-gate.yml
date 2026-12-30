@@ -1,4 +1,4 @@
-name: Scene 1 - Marketplace Actions gate
+name: Scene 1 - pqc gate
 on:
   workflow_dispatch:
   push:
