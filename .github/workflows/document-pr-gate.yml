@@ -1,12 +1,10 @@
-name: Scene 1 - Marketplace Actions gate
+name: Scene 1 - in the pipeline
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'source/document/current/**'
+    branches:
+      - main
   pull_request:
-    paths:
-      - 'source/document/current/**'
 permissions:
   contents: read
   security-events: write
@@ -15,23 +13,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: sachhg/pqc-scan@v0.2.2
+      - name: Run OQS Scanner
+        id: scan
+        uses: jimbo111/open-quantum-secure@v2.2.1
         with:
-          path: source/document/current
-          severity: low
+          path: source
+          exclude: '**/proposed/**,proposed/**'
+          format: cbom
           fail-on: high
+          ci-mode: blocking
           upload-sarif: 'true'
-          output-sarif: pqc-scan.sarif
-      - name: Generate CBOM
-        if: ${{ !cancelled() }}
-        run: pqc-scan scan source/document/current --severity low --output cbom --output-file cbom.json
+      - name: Copy CBOM to JSON filename
+        if: ${{ !cancelled() && steps.scan.outputs.cbom-path != '' }}
+        env:
+          CBOM_PATH: ${{ steps.scan.outputs.cbom-path }}
+        run: cp -- "$CBOM_PATH" cbom.json
+      - name: Upload SARIF to GitHub Code Scanning
+        if: ${{ !cancelled() && steps.scan.outputs.sarif-path != '' }}
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif-path }}
+          category: oqs-quantum-crypto
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pqc-scan-cbom
+          name: oqs-scanner-cbom
           path: cbom.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pqc-scan-sarif
-          path: pqc-scan.sarif
+          name: oqs-scanner-sarif
+          path: oqs-results.sarif
