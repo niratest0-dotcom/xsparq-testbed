@@ -5,8 +5,8 @@ on:
     inputs:
       enforce:
         description: Fail the job when the high-severity crypto gate fails
-        required: true
-        default: false
+        required: false
+        default: true
         type: boolean
   pull_request:
     paths:
