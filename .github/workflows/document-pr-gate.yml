@@ -18,41 +18,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Keep the existing job ID so required status checks remain valid.
-      - name: Check out OQS Scanner
-        uses: actions/checkout@v4
-        with:
-          repository: jimbo111/open-quantum-secure
-          ref: v2.1.0
-          path: .oqs-scanner-action
-          persist-credentials: false
-      - name: Configure shared report directory
-        shell: bash
-        run: |
-          mkdir -p .oqs-results
-          # Upstream writes to container-local /tmp; use the shared workspace.
-          sed -i 's|/tmp/oqs-results|/github/workspace/.oqs-results/cbom.json|' .oqs-scanner-action/action.yml
       - name: Run OQS Scanner
         id: scan
-        uses: ./.oqs-scanner-action
+        uses: jimbo111/open-quantum-secure@v2.2.1
         with:
           path: source/document/current
           format: cbom
           fail-on: high
           ci-mode: blocking
           upload-sarif: 'true'
+      - name: Copy CBOM to JSON filename
+        if: ${{ !cancelled() && steps.scan.outputs.cbom-path != '' }}
+        env:
+          CBOM_PATH: ${{ steps.scan.outputs.cbom-path }}
+        run: cp -- "$CBOM_PATH" cbom.json
       - name: Upload SARIF to GitHub Code Scanning
         if: ${{ !cancelled() && steps.scan.outputs.sarif-path != '' }}
         uses: github/codeql-action/upload-sarif@v3
         with:
-          sarif_file: .oqs-results/cbom.json.sarif
+          sarif_file: ${{ steps.scan.outputs.sarif-path }}
           category: oqs-quantum-crypto
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: oqs-scanner-cbom
-          path: .oqs-results/cbom.json
+          path: cbom.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: oqs-scanner-sarif
-          path: .oqs-results/cbom.json.sarif
+          path: oqs-results.sarif
