@@ -17,23 +17,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: sachhg/pqc-scan@v0.2.2
+      # Keep the existing job ID so required status checks remain valid.
+      - name: Check out OQS Scanner
+        uses: actions/checkout@v4
+        with:
+          repository: jimbo111/open-quantum-secure
+          ref: v2.1.0
+          path: .oqs-scanner-action
+          persist-credentials: false
+      - name: Configure shared report directory
+        shell: bash
+        run: |
+          mkdir -p .oqs-results
+          # Upstream writes to container-local /tmp; use the shared workspace.
+          sed -i 's|/tmp/oqs-results|/github/workspace/.oqs-results/cbom.json|' .oqs-scanner-action/action.yml
+      - name: Run OQS Scanner
+        id: scan
+        uses: ./.oqs-scanner-action
         with:
           path: source/document/current
-          severity: low
+          format: cbom
           fail-on: high
+          ci-mode: blocking
           upload-sarif: 'true'
-          output-sarif: pqc-scan.sarif
-      - name: Generate CBOM
-        if: ${{ !cancelled() }}
-        run: pqc-scan scan source/document/current --severity low --output cbom --output-file cbom.json
+      - name: Upload SARIF to GitHub Code Scanning
+        if: ${{ !cancelled() && steps.scan.outputs.sarif-path != '' }}
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: .oqs-results/cbom.json.sarif
+          category: oqs-quantum-crypto
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pqc-scan-cbom
-          path: cbom.json
+          name: oqs-scanner-cbom
+          path: .oqs-results/cbom.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pqc-scan-sarif
-          path: pqc-scan.sarif
+          name: oqs-scanner-sarif
+          path: .oqs-results/cbom.json.sarif
