@@ -7,17 +7,46 @@ on:
     paths:
       - 'source/document/current/**'
   pull_request:
-    paths:
-      - 'source/document/current/**'
 permissions:
   contents: read
   security-events: write
 jobs:
-  pqc-scan:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      document: ${{ steps.paths.outputs.result }}
+    steps:
+      - name: Check document paths
+        id: paths
+        uses: actions/github-script@v7
+        with:
+          script: |
+            // Push and manual runs always scan. PRs retain the document path scope.
+            if (context.eventName !== 'pull_request') return true;
+            const pr = context.payload.pull_request;
+            // GitHub's PR files API returns at most 3,000 files. Scan if the
+            // complete list cannot be checked, rather than miss a relevant change.
+            if (pr.changed_files >= 3000) return true;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo,
+              pull_number: pr.number,
+              per_page: 100
+            });
+            if (files.length !== pr.changed_files) {
+              throw new Error('Incomplete PR file list; cannot determine scan scope');
+            }
+            return files.some(file =>
+              [file.filename, file.previous_filename].some(path =>
+                path && path.startsWith('source/document/current/')));
+  document-scan:
+    needs: changes
+    if: needs.changes.outputs.document == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Keep the existing job ID so required status checks remain valid.
       - name: Run OQS Scanner
         id: scan
         uses: jimbo111/open-quantum-secure@v2.2.1
@@ -48,3 +77,29 @@ jobs:
         with:
           name: oqs-scanner-sarif
           path: oqs-results.sarif
+  # This check must report on every PR, including those outside the scan scope.
+  pqc-scan:
+    needs: [changes, document-scan]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Enforce conditional scan result
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCUMENT_CHANGED: ${{ needs.changes.outputs.document }}
+          SCAN_RESULT: ${{ needs.document-scan.result }}
+        run: |
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::Could not determine whether the document scan is required."
+            exit 1
+          fi
+          if [[ "$DOCUMENT_CHANGED" == "false" && "$SCAN_RESULT" == "skipped" ]]; then
+            echo "No document changes; scan is not required."
+          elif [[ "$DOCUMENT_CHANGED" == "true" && "$SCAN_RESULT" == "success" ]]; then
+            echo "Required document scan passed."
+          else
+            echo "::error::Required document scan did not pass (result: $SCAN_RESULT)."
+            exit 1
+          fi
