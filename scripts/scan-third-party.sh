@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Scan the untouched Maven-resolved JAR only. Default: report policy failure without failing job.
+# Scan all staged Maven runtime dependency JARs. Default: report policy failure without failing job.
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="$ROOT/source/file-transfer/target"
-JAR="scan-input/jsch-0.2.15.jar"
-JAR_SHA256="73c0415cbac82d43024b2b651ef712282fcd436bc56e8b75863d0def5c050f39"
 OQS_VERSION="v2.2.1"
 OQS_SHA256="ad7b476a429e67fd8ae28676dd62840da8256fe31921f7f168bbfa64d2e161b4"
 ENFORCE=false
@@ -21,20 +19,39 @@ if [[ -n "${OQS_SCANNER:-}" ]]; then
   OQS_SCANNER="$(realpath "$OQS_SCANNER")"
 fi
 
-if [[ ! -f "$TARGET/$JAR" ]]; then
-  echo "Missing staged JSch JAR; run mvn -f source/file-transfer/pom.xml clean package" >&2
+if [[ ! -d "$TARGET/scan-input" ]]; then
+  echo "Missing staged dependencies; run mvn -f source/file-transfer/pom.xml clean package" >&2
   exit 2
 fi
 cd "$TARGET"
-# Refuse additional scan inputs, including old versions and source archives.
-if [[ "$(find scan-input -mindepth 1 | wc -l)" -ne 1 ]]; then
-  echo "Scan input directory must contain only the pinned JAR." >&2
+mapfile -d '' jars < <(find scan-input -type f -name '*.jar' -print0 | sort -z)
+if [[ ${#jars[@]} -eq 0 ]]; then
+  echo "No dependency JARs found in scan-input." >&2
   exit 2
 fi
-printf '%s  %s\n' "$JAR_SHA256" "$JAR" | sha256sum -c - || exit 2
+if [[ -n "$(find scan-input -mindepth 1 ! -type d ! \( -type f -name '*.jar' \) -print -quit)" ]]; then
+  echo "Scan input directory may contain only dependency JARs and directories." >&2
+  exit 2
+fi
+binary_args=()
+for jar in "${jars[@]}"; do
+  binary_args+=(--binary-path "$jar")
+done
 mkdir -p reports scanner-tools
 # Clear only outputs owned by this script; don't reuse a report from a prior scan.
-rm -f reports/{findings.json,cbom.json,results.sarif,scan.stdout.txt,scan.stderr.txt,scan-exit-code.txt,scanner-version.txt,provenance.json,summary.json}
+rm -f reports/{findings.json,cbom.json,results.sarif,scan.stdout.txt,scan.stderr.txt,scan-exit-code.txt,scanner-version.txt,provenance.json,summary.json,inputs.json}
+
+# Record the exact bytes scanned for every resolved dependency.
+python3 - "${jars[@]}" <<'PY'
+import hashlib, json, pathlib, sys
+inputs = []
+for name in sys.argv[1:]:
+    path = pathlib.Path(name)
+    with path.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    inputs.append({'file': name, 'sha256': digest})
+pathlib.Path('reports/inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
+PY
 
 if [[ -n "${OQS_SCANNER:-}" ]]; then
   SCANNER="$OQS_SCANNER"
@@ -57,7 +74,7 @@ scan_rc=0
 "$SCANNER" scan \
   --path scan-input \
   --scan-type binary \
-  --binary-path "$JAR" \
+  "${binary_args[@]}" \
   --engine binary-scanner \
   --offline --no-config --no-cache \
   --fail-on high --verbose \
@@ -68,13 +85,13 @@ scan_rc=0
 printf '%s\n' "$scan_rc" > reports/scan-exit-code.txt
 
 # Validate output envelopes and distinguish scanner errors from policy violations.
-python3 - "$scan_rc" "$JAR_SHA256" "$OQS_SHA256" "$ENFORCE" <<'PY'
+python3 - "$scan_rc" "$OQS_SHA256" "$ENFORCE" <<'PY'
 import collections
 import json
 import pathlib
 import sys
 
-rc, jar_hash, scanner_hash, enforcement = sys.argv[1:]
+rc, scanner_hash, enforcement = sys.argv[1:]
 rc = int(rc)
 p = pathlib.Path("reports")
 def read(name):
@@ -82,6 +99,8 @@ def read(name):
 
 try:
     findings, cbom, sarif = (read(n) for n in ("findings.json", "cbom.json", "results.sarif"))
+    inputs = read("inputs.json")
+    allowed_paths = {entry["file"] for entry in inputs}
     policy = findings["policy"]
     rows = findings["findings"]
     if (findings["version"] != "v2.2.1" or findings["engines"] != ["binary-scanner"]
@@ -94,10 +113,11 @@ try:
             or not sarif["runs"]):
         raise ValueError("unexpected output envelope or exit/policy mismatch")
     if any(f["sourceEngine"] != "binary-scanner" or
-           f["location"]["file"] != "scan-input/jsch-0.2.15.jar" for f in rows):
+           f["location"]["file"] not in allowed_paths for f in rows):
         raise ValueError("findings outside the expected binary input")
     summary = {
-        "artifact": "com.github.mwiede:jsch:0.2.15",
+        "artifacts": inputs,
+        "artifactCount": len(inputs),
         "findings": len(rows),
         "bySeverity": dict(collections.Counter(f["severity"] for f in rows)),
         "byQuantumRisk": dict(collections.Counter(f["quantumRisk"] for f in rows)),
@@ -114,10 +134,9 @@ except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
 
 provenance = {
     "application": "pkg:maven/com.xsparq.testbed/file-transfer-service@0.1.0",
-    "dependency": "pkg:maven/com.github.mwiede/jsch@0.2.15",
-    "dependencyRelationship": "declared direct Maven dependency; staged JAR verified by SHA-256",
-    "artifactUrl": "https://repo.maven.apache.org/maven2/com/github/mwiede/jsch/0.2.15/jsch-0.2.15.jar",
-    "artifactSha256": jar_hash,
+    "artifacts": inputs,
+    "dependencyRelationship": "Maven-resolved runtime dependencies, including transitive dependencies",
+    "integrity": "SHA-256 recorded at scan time; not checked against pre-approved artifact hashes",
     "scanner": "jimbo111/open-quantum-secure@v2.2.1",
     "scannerSha256": scanner_hash,
     "scanMode": "binary-scanner",

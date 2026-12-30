@@ -5,7 +5,7 @@ on:
     inputs:
       enforce:
         description: Fail the job when the high-severity crypto gate fails
-        required: false
+        required: true
         default: false
         type: boolean
   pull_request:
@@ -34,16 +34,16 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Compile service and resolve JSch
+      - name: Compile service and resolve runtime dependencies
         run: mvn -B -ntp -f source/file-transfer/pom.xml clean package
 
       - name: Smoke test (no network connection)
         working-directory: source/file-transfer
         run: |
-          java -cp 'target/classes:target/scan-input/jsch-0.2.15.jar' \
+          java -cp 'target/classes:target/scan-input/*' \
             com.xsparq.testbed.transfer.FileTransferService
 
-      - name: Scan intact third-party JAR
+      - name: Scan all resolved third-party JARs
         env:
           ENFORCE: ${{ inputs.enforce == true && 'true' || 'false' }}
         run: |
@@ -64,8 +64,8 @@ jobs:
                   out.write("## Scenario 2\nScan summary unavailable; check workflow logs.\n")
               else:
                   s = json.loads(path.read_text())
-                  out.write("## Scenario 2 — JSch binary scan\n")
-                  out.write(f"- Artifact: `{s['artifact']}`\n")
+                  out.write("## Scenario 2 — Dependency binary scan\n")
+                  out.write(f"- Dependency JARs scanned: **{s['artifactCount']}**\n")
                   out.write(f"- Findings: **{s['findings']}**\n")
                   out.write(f"- Quantum-vulnerable: **{s['byQuantumRisk'].get('quantum-vulnerable', 0)}**\n")
                   out.write(f"- High-severity gate: **{'PASS' if s['policyPass'] else 'FAIL'}**\n")
@@ -77,6 +77,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: scenario-2-jsch-crypto-evidence
+          name: scenario-2-dependency-crypto-evidence
           path: source/file-transfer/target/reports/
           if-no-files-found: warn

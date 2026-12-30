@@ -17,19 +17,23 @@ is checked in.
 
 ## Run locally
 
-Prerequisites: Linux x86_64 (or WSL2), Java 21 JDK, Maven, Python 3, curl, SHA-256 tools.
+Prerequisites: Linux x86_64 (or WSL2), Java 21 JDK, Maven, Python 3.11+, curl, SHA-256 tools.
 From repository root:
 
 ```bash
 mvn -B -ntp -f source/file-transfer/pom.xml clean package
-java -cp 'source/file-transfer/target/classes:source/file-transfer/target/scan-input/jsch-0.2.15.jar' \
+java -cp 'source/file-transfer/target/classes:source/file-transfer/target/scan-input/*' \
   com.xsparq.testbed.transfer.FileTransferService
 bash scripts/scan-third-party.sh
 ```
 
-Maven builds the service and copies only the resolved JSch dependency into target/scan-input.
-The scanner checks the artifact SHA-256 and refuses extra files in that isolated directory.
-The tool downloader verifies the exact published Linux amd64 binary hash used in the spike
+Maven builds the service and stages all runtime dependency JARs, including transitive
+dependencies, into target/scan-input. Group IDs are included in filenames to avoid
+collisions. Adding or upgrading a runtime dependency in pom.xml automatically includes
+its resolved JARs on the next scan; the entire resolved set is scanned each time.
+Each JAR's filename and SHA-256 are recorded in inputs.json and provenance.json.
+These hashes identify the scanned bytes; they are not an approved-hash allowlist.
+The tool downloader still verifies the pinned scanner binary hash
 before running it. If already downloaded, use:
 
 ```bash
@@ -46,7 +50,7 @@ bash scripts/scan-third-party.sh --enforce
   the scanner's actual exit (1) and policy result are persisted. Scan/report errors fail.
 - Enforcement: a completed scan with high-or-higher findings returns 1.
 - Integrity/contamination or invalid/missing output checks fail instead of interpreting
-  scanner failure as a clean result. Artifact/CLI version changes require review of pins.
+  scanner failure as a clean result. Scanner version changes require review of its version and checksum pins.
 
 ## GitHub Actions
 
@@ -59,13 +63,14 @@ read access is requested; SARIF stays as an artifact (no Code Scanning upload).
 The workflow uses tagged official GitHub Actions, matching the lab's workflow style.
 Review and pin approved full commit SHAs before using in production.
 
-Download artifact `scenario-2-jsch-crypto-evidence` from a workflow run.
+Download artifact `scenario-2-dependency-crypto-evidence` from a workflow run.
 It contains raw findings.json, cbom.json (CycloneDX), results.sarif, scanner logs,
-version, exit code, derived summary.json, and provenance.json.
+version, exit code, inputs.json, derived summary.json, and provenance.json.
 
 ## Expected and measured results
 
-Our local direct Java compile/smoke test plus exact OQS v2.2.1 binary script reproduced
+Historical single-JSch baseline (before generalizing dependency staging):
+our local direct Java compile/smoke test plus exact OQS v2.2.1 binary script reproduced
 98 findings: 24 critical, 14 high, 3 medium, 11 low, 46 info; 25 quantum-vulnerable;
 38 critical/high policy violations; 59 cryptographic assets and 21 library-like
 components in the CycloneDX 1.7 CBOM. Scanner exit was 1. Report-only mode exited 0,
@@ -77,7 +82,7 @@ previously downloaded checksum-verified JAR; see validation notes for Maven stat
 
 ## Digital-twin consumption
 
-Use the Maven coordinate/PURL and SHA-256 in provenance.json as the artifact identity.
+Use the per-JAR filenames and SHA-256 hashes in provenance.json as artifact identities.
 The POM declares a direct application-to-JSch dependency. Associate findings with
 that specific JAR and its class locations. The scanner's CBOM alone does not prove
 accurate dependency relationships: in the spike every library-like entry provided
