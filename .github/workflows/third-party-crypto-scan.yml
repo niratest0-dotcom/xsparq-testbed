@@ -6,7 +6,7 @@ on:
       enforce:
         description: Fail the job when the high-severity crypto gate fails
         required: false
-        default: true
+        default: false
         type: boolean
   pull_request:
     paths:
@@ -45,7 +45,7 @@ jobs:
 
       - name: Scan all resolved third-party JARs
         env:
-          ENFORCE: ${{ inputs.enforce == true && 'true' || 'false' }}
+          ENFORCE: ${{ (github.event_name != 'workflow_dispatch' || inputs.enforce == true) && 'true' || 'false' }}
         run: |
           if [[ "$ENFORCE" == "true" ]]; then
             bash scripts/scan-third-party.sh --enforce

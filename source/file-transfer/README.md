@@ -56,8 +56,8 @@ bash scripts/scan-third-party.sh --enforce
 
 The dedicated **Scene 2 - Third-party binary crypto scan** workflow runs on relevant
 pull requests, pushes to main, and manual dispatch (after the workflow exists on the
-default branch). PRs and main pushes are report-only. Select the manual boolean
-`enforce` to demonstrate a blocking policy check. The workflow compiles, smoke-tests,
+default branch). PRs and main pushes enforce the high-severity gate. Manual runs
+are report-only by default; check `enforce` to enable blocking. The workflow compiles, smoke-tests,
 scans, gives a job summary, and uploads evidence even if a gate fails. Only repository
 read access is requested; SARIF stays as an artifact (no Code Scanning upload).
 The workflow uses tagged official GitHub Actions, matching the lab's workflow style.
