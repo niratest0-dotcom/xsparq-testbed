@@ -1,4 +1,4 @@
-name: Scene 1 - pqc gate
+name: Scene 1 - in the pipeline
 on:
   workflow_dispatch:
   push:
