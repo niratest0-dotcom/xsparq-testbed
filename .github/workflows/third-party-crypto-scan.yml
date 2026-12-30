@@ -1,0 +1,82 @@
+name: Scene 2 - Third-party binary crypto scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      enforce:
+        description: Fail the job when the high-severity crypto gate fails
+        required: false
+        default: false
+        type: boolean
+  pull_request:
+    paths:
+      - 'source/file-transfer/**'
+      - 'scripts/scan-third-party.sh'
+      - '.github/workflows/third-party-crypto-scan.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'source/file-transfer/**'
+      - 'scripts/scan-third-party.sh'
+      - '.github/workflows/third-party-crypto-scan.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  third-party-binary-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Compile service and resolve runtime dependencies
+        run: mvn -B -ntp -f source/file-transfer/pom.xml clean package
+
+      - name: Smoke test (no network connection)
+        working-directory: source/file-transfer
+        run: |
+          java -cp 'target/classes:target/scan-input/*' \
+            com.xsparq.testbed.transfer.FileTransferService
+
+      - name: Scan all resolved third-party JARs
+        env:
+          ENFORCE: ${{ (github.event_name != 'workflow_dispatch' || inputs.enforce == true) && 'true' || 'false' }}
+        run: |
+          if [[ "$ENFORCE" == "true" ]]; then
+            bash scripts/scan-third-party.sh --enforce
+          else
+            bash scripts/scan-third-party.sh
+          fi
+
+      - name: Add policy result to job summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("source/file-transfer/target/reports/summary.json")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              if not path.exists():
+                  out.write("## Scenario 2\nScan summary unavailable; check workflow logs.\n")
+              else:
+                  s = json.loads(path.read_text())
+                  out.write("## Scenario 2 — Dependency binary scan\n")
+                  out.write(f"- Dependency JARs scanned: **{s['artifactCount']}**\n")
+                  out.write(f"- Findings: **{s['findings']}**\n")
+                  out.write(f"- Quantum-vulnerable: **{s['byQuantumRisk'].get('quantum-vulnerable', 0)}**\n")
+                  out.write(f"- High-severity gate: **{'PASS' if s['policyPass'] else 'FAIL'}**\n")
+                  out.write(f"- Scanner exit: `{s['scannerExitCode']}`\n")
+                  out.write(f"- Blocking mode: `{s['enforced']}`\n")
+          PY
+
+      - name: Upload crypto evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scenario-2-dependency-crypto-evidence
+          path: source/file-transfer/target/reports/
+          if-no-files-found: warn
